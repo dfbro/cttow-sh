@@ -158,7 +158,14 @@ async function handleHttpProxy(
     ...(hasBody ? { duplex: "half" } : {}),
   } as RequestInit);
 
-  return env.VPC_NETWORK.fetch(upstreamReq);
+  try {
+    return await env.VPC_NETWORK.fetch(upstreamReq);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Failed to reach upstream";
+    return new Response(`Upstream ${scheme.toUpperCase()} request failed: ${message}`, {
+      status: 502,
+    });
+  }
 }
 
 async function handleHealth(env: Env, mode: TargetMode, target: string): Promise<Response> {
