@@ -340,8 +340,10 @@ test("tcp mode bridges WebSocket binary frames and TCP stream bidirectionally", 
 
     const payload = new Uint8Array([1, 2, 3, 4]);
     serverWs.emit("message", { data: payload.buffer });
-    await new Promise((r) => setTimeout(r, 10));
-    assert.deepEqual(writtenToTcp, [payload]);
+    const blobPayload = new Uint8Array([5, 6, 7]);
+    serverWs.emit("message", { data: new Blob([blobPayload]) });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(writtenToTcp, [payload, blobPayload]);
 
     const serverBanner = new TextEncoder().encode("SSH-2.0-OpenSSH\r\n");
     tcpReadableController.enqueue(serverBanner);

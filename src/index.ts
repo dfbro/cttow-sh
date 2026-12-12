@@ -79,14 +79,25 @@ async function handleTcpTunnel(
   const client = pair[0];
   const server = pair[1];
   server.accept();
+  // Workers with recent compatibility_date default WebSocketPair binaryType to "blob"
+  (server as unknown as { binaryType?: string }).binaryType = "arraybuffer";
 
   const writer = socket.writable.getWriter();
   const encoder = new TextEncoder();
   let writeChain = Promise.resolve();
 
-  const enqueueWrite = (payload: Uint8Array) => {
+  const toBytes = async (data: unknown): Promise<Uint8Array> => {
+    if (typeof data === "string") return encoder.encode(data);
+    if (data instanceof Blob) return new Uint8Array(await data.arrayBuffer());
+    return new Uint8Array(data as ArrayBuffer);
+  };
+
+  server.addEventListener("message", (event) => {
     const next = writeChain
-      .then(() => writer.write(payload))
+      .then(() => toBytes(event.data))
+      .then((payload) => {
+        if (payload.byteLength > 0) return writer.write(payload);
+      })
       .catch((err) => {
         const msg = err instanceof Error ? err.message : "TCP write error";
         try {
@@ -97,16 +108,6 @@ async function handleTcpTunnel(
       });
     writeChain = next;
     ctx.waitUntil(next);
-  };
-
-  server.addEventListener("message", (event) => {
-    const payload =
-      typeof event.data === "string"
-        ? encoder.encode(event.data)
-        : new Uint8Array(event.data);
-    if (payload.byteLength > 0) {
-      enqueueWrite(payload);
-    }
   });
 
   const closeUpstream = () => {
