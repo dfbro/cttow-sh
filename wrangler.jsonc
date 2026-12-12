@@ -8,5 +8,14 @@
   "vars": {
     "TARGET": "127.0.0.1:22",
     "TARGET_TYPE": "tcp"
+  },
+  "unsafe": {
+    "bindings": [
+      {
+        "name": "VPC_NETWORK",
+        "type": "vpc_network",
+        "tunnel_id": "865f081d-93f7-4e04-a2a2-e07c9399bc9f"
+      }
+    ]
   }
 }
