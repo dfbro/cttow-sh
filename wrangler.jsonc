@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cttow-sh",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-11",
+  "workers_dev": true,
+  "keep_vars": true,
+  "vars": {
+    "TARGET": "127.0.0.1:22",
+    "TARGET_TYPE": "tcp"
+  }
+}
