@@ -107,6 +107,26 @@ test("http/https mode proxies request via VPC_NETWORK.fetch", async () => {
   assert.equal(capturedHost, "10.0.0.5:8080");
 });
 
+test("http/https mode returns 502 instead of 1101 when VPC_NETWORK.fetch throws", async () => {
+  const { ctx } = makeCtx();
+  const env: Env = {
+    TARGET: "127.0.0.1:18443",
+    TARGET_TYPE: "https",
+    VPC_NETWORK: {
+      async fetch() {
+        throw new Error("TLS handshake failed: self signed certificate [CERTIFICATE_VERIFY_FAILED]");
+      },
+      async connect() {
+        throw new Error("should not call connect");
+      },
+    },
+  };
+
+  const res = await worker.fetch(new Request("https://cttow.workers.dev/"), env, ctx);
+  assert.equal(res.status, 502);
+  assert.match(await res.text(), /Upstream HTTPS request failed:.*CERTIFICATE_VERIFY_FAILED/);
+});
+
 test("health endpoint probes real TCP connection in tcp mode (200 ok / 502 unreachable)", async () => {
   const { ctx } = makeCtx();
   let closed = false;
