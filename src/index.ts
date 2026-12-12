@@ -80,41 +80,48 @@ async function handleTcpTunnel(
   const server = pair[1];
   server.accept();
 
+  const writer = socket.writable.getWriter();
   const encoder = new TextEncoder();
-  const wsReadable = new ReadableStream<Uint8Array>({
-    start(controller) {
-      server.addEventListener("message", (event) => {
-        const payload =
-          typeof event.data === "string"
-            ? encoder.encode(event.data)
-            : new Uint8Array(event.data);
-        if (payload.byteLength > 0) {
-          controller.enqueue(payload);
-        }
-      });
-      server.addEventListener("close", () => {
+  let writeChain = Promise.resolve();
+
+  const enqueueWrite = (payload: Uint8Array) => {
+    const next = writeChain
+      .then(() => writer.write(payload))
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : "TCP write error";
         try {
-          controller.close();
+          server.close(1011, msg.slice(0, 120));
         } catch {
-          // Stream already closed
+          // WebSocket already closed
         }
       });
-      server.addEventListener("error", () => {
-        try {
-          controller.error(new Error("WebSocket error"));
-        } catch {
-          // Stream already closed
-        }
-      });
-    },
+    writeChain = next;
+    ctx.waitUntil(next);
+  };
+
+  server.addEventListener("message", (event) => {
+    const payload =
+      typeof event.data === "string"
+        ? encoder.encode(event.data)
+        : new Uint8Array(event.data);
+    if (payload.byteLength > 0) {
+      enqueueWrite(payload);
+    }
   });
 
-  ctx.waitUntil(
-    Promise.allSettled([
-      wsReadable.pipeTo(socket.writable).catch(() => {}),
-      pumpTcpToWs(socket.readable, server),
-    ]).finally(() => socket.close().catch(() => {})),
-  );
+  const closeUpstream = () => {
+    ctx.waitUntil(
+      writeChain
+        .then(() => writer.close())
+        .catch(() => {})
+        .finally(() => socket.close().catch(() => {})),
+    );
+  };
+
+  server.addEventListener("close", closeUpstream);
+  server.addEventListener("error", closeUpstream);
+
+  ctx.waitUntil(pumpTcpToWs(socket.readable, server));
 
   return new Response(null, { status: 101, webSocket: client });
 }
