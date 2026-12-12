@@ -80,46 +80,41 @@ async function handleTcpTunnel(
   const server = pair[1];
   server.accept();
 
-  const writer = socket.writable.getWriter();
   const encoder = new TextEncoder();
-  let writeChain = Promise.resolve();
-
-  const closeUpstream = () => {
-    writeChain
-      .then(() => writer.close())
-      .catch(() => {})
-      .finally(() => {
-        try {
-          writer.releaseLock();
-        } catch {
-          // Ignore if already released
-        }
-        socket.close().catch(() => {});
-      });
-  };
-
-  server.addEventListener("message", (event) => {
-    const payload =
-      typeof event.data === "string"
-        ? encoder.encode(event.data)
-        : new Uint8Array(event.data);
-    if (payload.byteLength === 0) return;
-
-    writeChain = writeChain
-      .then(() => writer.write(payload))
-      .catch(() => {
-        try {
-          server.close(1011, "TCP write error");
-        } catch {
-          // WebSocket already closed
+  const wsReadable = new ReadableStream<Uint8Array>({
+    start(controller) {
+      server.addEventListener("message", (event) => {
+        const payload =
+          typeof event.data === "string"
+            ? encoder.encode(event.data)
+            : new Uint8Array(event.data);
+        if (payload.byteLength > 0) {
+          controller.enqueue(payload);
         }
       });
+      server.addEventListener("close", () => {
+        try {
+          controller.close();
+        } catch {
+          // Stream already closed
+        }
+      });
+      server.addEventListener("error", () => {
+        try {
+          controller.error(new Error("WebSocket error"));
+        } catch {
+          // Stream already closed
+        }
+      });
+    },
   });
 
-  server.addEventListener("close", closeUpstream);
-  server.addEventListener("error", closeUpstream);
-
-  ctx.waitUntil(pumpTcpToWs(socket.readable, server));
+  ctx.waitUntil(
+    Promise.allSettled([
+      wsReadable.pipeTo(socket.writable).catch(() => {}),
+      pumpTcpToWs(socket.readable, server),
+    ]).finally(() => socket.close().catch(() => {})),
+  );
 
   return new Response(null, { status: 101, webSocket: client });
 }
