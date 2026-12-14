@@ -176,14 +176,60 @@ async function handleHealth(env: Env, mode: TargetMode, target: string): Promise
     if (mode === "tcp") {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const socket = await Promise.race([
-        env.VPC_NETWORK.connect(target),
+        (async () => {
+          const s = await env.VPC_NETWORK.connect(target);
+          if ("opened" in s && s.opened) {
+            await s.opened;
+          }
+          return s;
+        })(),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error("TCP connect timed out")), timeoutMs);
         }),
       ]).finally(() => {
         if (timer !== undefined) clearTimeout(timer);
       });
-      await socket.close().catch(() => {});
+
+      // VPC_NETWORK.connect() resolves before cloudflared dials the origin;
+      // wait briefly to catch immediate connection_refused / tunnel-offline closes.
+      const probeMs = 800;
+      const reader = socket.readable?.getReader();
+      let probeTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const checks: Promise<void>[] = [
+          new Promise<void>((resolve) => {
+            probeTimer = setTimeout(resolve, probeMs);
+          }),
+        ];
+        if ("closed" in socket && socket.closed) {
+          checks.push(
+            socket.closed.then(
+              () => {
+                throw new Error("Upstream TCP connection closed");
+              },
+              (err) => {
+                throw err instanceof Error ? err : new Error(String(err));
+              },
+            ),
+          );
+        }
+        if (reader) {
+          checks.push(
+            reader.read().then((res) => {
+              if (res.done) {
+                throw new Error("Upstream TCP connection closed");
+              }
+            }),
+          );
+        }
+        await Promise.race(checks);
+      } finally {
+        if (probeTimer !== undefined) clearTimeout(probeTimer);
+        if (reader) {
+          await reader.cancel().catch(() => {});
+        }
+        await socket.close().catch(() => {});
+      }
     } else {
       await env.VPC_NETWORK.fetch(`${mode}://${target}/`, {
         method: "HEAD",

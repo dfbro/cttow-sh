@@ -178,6 +178,33 @@ test("health endpoint probes real TCP connection in tcp mode (200 ok / 502 unrea
   assert.equal(failBody.status, "error");
   assert.equal(failBody.reachable, false);
   assert.equal(failBody.error, "ECONNREFUSED");
+
+  const lazyCloseEnv: Env = {
+    TARGET: "127.0.0.1:59999",
+    TARGET_TYPE: "tcp",
+    VPC_NETWORK: {
+      async fetch() {
+        throw new Error("should not call fetch");
+      },
+      async connect() {
+        return {
+          opened: Promise.resolve({ remoteAddress: "127.0.0.1:59999" }),
+          closed: Promise.resolve(),
+          async close() {},
+        } as unknown as Socket;
+      },
+    },
+  };
+
+  const lazyCloseRes = await worker.fetch(
+    new Request("https://cttow.workers.dev/__cttow/health"),
+    lazyCloseEnv,
+    ctx,
+  );
+  assert.equal(lazyCloseRes.status, 502);
+  const lazyCloseBody = (await lazyCloseRes.json()) as Record<string, unknown>;
+  assert.equal(lazyCloseBody.reachable, false);
+  assert.equal(lazyCloseBody.error, "Upstream TCP connection closed");
 });
 
 test("health endpoint probes upstream via HEAD fetch in http/https mode", async () => {
